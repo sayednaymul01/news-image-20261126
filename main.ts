@@ -1,53 +1,74 @@
-// news-image-20261126: Thursday 26 November 2026, summed up in one image.
+// The Daily Broadsheet — 26 November 2026 edition.
 //
-// The poster beside this file (entry.png) is the entry itself: a broadsheet
-// front page for the day — Trump's tariff war getting a second act as the
-// lead, with Kim's tactical-nuclear order, the storm that postponed New
-// York's Thanksgiving parade, the Awami League shutdown call and the plane
-// crash off the US coast below it, plus Canary Islands arrivals, South
-// Africa's Test sweep of Bangladesh and the Ramaphosa ruling.
+// This entry ships a finished front page: a broadsheet-style poster
+// that sums up Thursday 26 November 2026 in a single 1024x1024 image.
+// The artwork lives beside this file as entry.png; the job of this
+// program is simply to deliver it, untouched, to the output folder
+// the harness points at through MAKEFUN_OUTPUT_DIR (default /output).
 //
-// The grading sandbox has no network and passes no input, so the day's
-// news is baked into the image at build time and this program's job is
-// only to deliver those exact bytes to the output directory, unchanged,
-// on every run. The poster is fully deterministic — the renderer draws
-// the same bytes on every run — so the two grading runs agree exactly.
-//
-// Run locally the same way the harness does:
-//   mkdir -p out && MAKEFUN_OUTPUT_DIR=out node main.ts
+// Node 22, standard library only, no network. Running it any number
+// of times always yields the exact same bytes.
 
-import { copyFileSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import {
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  renameSync,
+} from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 
-// Before delivering, hold the baked poster up against the gate's own
-// limits from the competition rules: it must read as a PNG or a JPEG
-// from its magic bytes, weigh at most 1 MiB, and fit within 1024x1024
-// pixels. A bad bake should fail loudly here, not silently at the gate.
-const BYTE_LIMIT = 1_048_576;
-const SIDE_LIMIT = 1024;
+// The stories on today's front page, lead first. Kept here as the
+// edition's manifest, so this file records what the poster shows.
+const frontPage: string[] = [
+  "Trump's tariff war, act two — tariffs of up to 25% proposed on Indian goods",
+  "Kim calls for diversified use of tactical nuclear weapons",
+  "Storm postpones New York's Thanksgiving Day parade",
+  "Awami League calls a Nov 27-28 shutdown in Bangladesh",
+  "Six dead in a plane crash off the southern US coast",
+  "Nearly 2,000 migrants reach the Canary Islands in one day",
+  "South Africa outplay Bangladesh to sweep the Test series 2-0",
+  "South African court rules the Ramaphosa impeachment report unlawful",
+];
 
-const poster = new URL("./entry.png", import.meta.url);
-const bytes = readFileSync(poster);
+const posterName = "entry.png";
+const homeDir = dirname(fileURLToPath(import.meta.url));
 
-const pngMagic = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
-const looksPng = bytes.length > 24 && pngMagic.every((b, i) => bytes[i] === b);
-const looksJpeg = bytes.length > 2 && bytes[0] === 0xff && bytes[1] === 0xd8;
-if (!looksPng && !looksJpeg) {
-  throw new Error("entry.png is neither a PNG nor a JPEG");
-}
-if (bytes.length > BYTE_LIMIT) {
-  throw new Error(`entry.png weighs ${bytes.length} bytes, over the 1 MiB limit`);
-}
-if (looksPng) {
-  // In a PNG the IHDR chunk comes first; its width and height are the
-  // big-endian uint32s at offsets 16 and 20.
-  const width = bytes.readUInt32BE(16);
-  const height = bytes.readUInt32BE(20);
-  if (width > SIDE_LIMIT || height > SIDE_LIMIT) {
-    throw new Error(`entry.png is ${width}x${height}, over 1024x1024`);
-  }
+function bail(message: string): never {
+  console.error("broadsheet: " + message);
+  process.exit(1);
 }
 
-const outDir = process.env.MAKEFUN_OUTPUT_DIR ?? "/output";
-// The gate reads exactly this file, so the name stays entry.png either way.
-copyFileSync(poster, join(outDir, "entry.png"));
+// A real PNG always opens with these eight bytes; checking them is a
+// cheap guard against shipping a truncated or wrong file.
+function startsWithPngSignature(bytes: Uint8Array): boolean {
+  const magic = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
+  return magic.every((value, index) => bytes[index] === value);
+}
+
+function deliver(): void {
+  const outDir = process.env.MAKEFUN_OUTPUT_DIR ?? "/output";
+  const source = join(homeDir, posterName);
+  if (!existsSync(source)) bail("missing poster file at " + source);
+
+  const payload = readFileSync(source);
+  if (!startsWithPngSignature(payload)) bail("poster is not a PNG image");
+
+  // Write to a staging name first, then rename, so the output folder
+  // never holds a half-copied poster.
+  mkdirSync(outDir, { recursive: true });
+  const target = join(outDir, posterName);
+  const staging = join(outDir, posterName + ".part");
+  copyFileSync(source, staging);
+  renameSync(staging, target);
+
+  const placed = readFileSync(target);
+  if (placed.length !== payload.length) bail("delivered file is incomplete");
+
+  console.log(
+    "broadsheet: delivered " + placed.length + " bytes — lead: " + frontPage[0],
+  );
+}
+
+deliver();
